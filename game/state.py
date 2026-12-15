@@ -1,738 +1,263 @@
-"""《霓虹赌局》核心状态机：老虎机联动、扑克构筑、霓虹轮盘连赌与黑市商店。"""
+"""《霓虹赌局》全局状态机：连接物理滚轴驱动器、赛博战场、滚轴改装工坊、进化与核心三选一。"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import random
 
-from .constants import (
-    NEON_BLUE,
-    NEON_CYAN,
-    NEON_GOLD,
-    NEON_LIME,
-    NEON_ORANGE,
-    NEON_PINK,
-    NEON_PURPLE,
-    NEON_RED,
-    get_ante_info,
-)
-from .data import (
-    HAND_TYPES,
-    RELIC_DEFS,
-    ROULETTE_SECTORS,
+from .battle_engine import HERO_ARCHETYPES, BattleEngine, BattleEvent
+from .constants import get_wave_info
+from .slot_engine import (
+    CORE_DEFS,
+    MOD_DEFS,
     SYMBOL_DEFS,
-    PokerCard,
-    ShopOffer,
-    create_standard_deck,
-    evaluate_poker_hand,
+    PhysicalSlotMachine,
+    SpinResolution,
 )
 
 
 @dataclass
-class SlotEvent:
-    row: int
-    col: int
-    text: str
-    color: tuple[int, int, int]
-    chips: int = 0
-    mult: float = 0.0
-    is_jackpot: bool = False
-
-
-@dataclass
-class BreakdownItem:
-    label: str
-    value_text: str
-    color: tuple[int, int, int]
+class WorkshopOffer:
+    symbol_id: str
+    price: int
+    sold: bool = False
 
 
 class GameState:
-    """完整的 Roguelike 赌局核心状态与规则引擎（与渲染层解耦，便于单元测试）。"""
+    """整合老虎机驱动与自动战场主线的总状态管理器。"""
 
-    MAX_RELICS = 6
-    GRID_ROWS = 3
-    GRID_COLS = 5
-    HAND_SIZE = 7
+    MAX_CORES = 6
 
     def __init__(self, seed: int | None = None) -> None:
         self.rng = random.Random(seed)
-        self.screen = "title"  # title, play, shop, victory, gameover
-        self.phase = "slot_ready"  # slot_ready, slot_spinning, poker, roulette_choice, roulette_spinning
-        self.ante = 1
-        self.endless_mode = False
-        self.score = 0
-        self.cash = 20
-        self.total_earned = 0
-        self.best_single_turn = 0
+        self.slot = PhysicalSlotMachine(self.rng)
+        self.battle = BattleEngine(self.rng)
 
-        # 永久构筑成长项
-        self.permanent_mult = 0.0
-        self.diamond_bonus = 0
-        self.hand_levels: dict[str, int] = {k: 1 for k in HAND_TYPES}
-        self.relics: list[str] = []
-        self.symbol_pool: list[str] = []
-        self.deck: list[PokerCard] = []
+        self.screen = "title"  # title, play, victory, gameover
+        self.modal: str | None = None  # None, workshop, evolve, core_pick, help
+        self.wave = 1
+        self.endless = False
+        self.gold = 75
+        self.speed_mult = 1  # 1x or 2x
+        self.cores: list[str] = []
 
-        # 当前关卡状态
-        self.turns_left = 4
-        self.discards_left = 2
+        # 滚轴工坊选择状态
+        self.workshop_col: int = 1
+        self.workshop_slot_idx: int = 0
+        self.workshop_offers: list[WorkshopOffer] = []
+        self.workshop_reroll_cost = 8
 
-        # 老虎机 3x5 盘面
-        self.grid: list[list[str]] = [["chip"] * self.GRID_COLS for _ in range(self.GRID_ROWS)]
-        self.slot_chips = 0
-        self.slot_mult = 0.0
-        self.slot_xmult = 1.0
-        self.slot_events: list[SlotEvent] = []
-        self.slot_sevens_count = 0
+        # 过波主板核心 3 选 1 候选
+        self.core_choices: list[str] = []
 
-        # 扑克手牌状态
-        self.draw_pile: list[PokerCard] = []
-        self.hand: list[PokerCard] = []
-        self.selected_indices: list[int] = []
-        self.last_hand_name = ""
-        self.last_breakdown: list[BreakdownItem] = []
-
-        # 当前待入账/轮盘豪赌彩池
-        self.pending_pot = 0
-        self.roulette_streak = 0
-        self.roulette_target_idx = 0
-        self.roulette_last_result = ""
-
-        # 黑市商店
-        self.shop_offers: list[ShopOffer] = []
-        self.reroll_cost = 10
-        self.last_clear_cash = 0
-        self.status_banner = "拉动霓虹拉杆，开启本回合豪赌！"
-
+        self.status_banner = "拉动物理滚轴招募/喂养主力英雄，准备就绪后点击【开启本波战斗】！"
         self.reset_run()
         self.screen = "title"
 
-    def has_relic(self, relic_id: str) -> bool:
-        return relic_id in self.relics
+    @property
+    def core_set(self) -> set[str]:
+        return set(self.cores)
 
     def reset_run(self) -> None:
         self.screen = "play"
-        self.ante = 1
-        self.endless_mode = False
-        self.score = 0
-        self.cash = 22
-        self.total_earned = 0
-        self.best_single_turn = 0
-        self.permanent_mult = 0.0
-        self.diamond_bonus = 0
-        self.hand_levels = {k: 1 for k in HAND_TYPES}
-        self.relics = []
-        self.symbol_pool = [
-            "cherry", "cherry", "cherry",
-            "chip", "chip", "chip",
-            "diamond", "diamond",
-            "magnet", "battery", "dice", "cat",
-            "seven", "bomb",
-            "virus", "virus",
-        ]
-        self.deck = create_standard_deck()
-        self.start_ante(1)
+        self.modal = None
+        self.wave = 1
+        self.endless = False
+        self.gold = 85
+        self.speed_mult = 1
+        self.cores = []
+        self.slot.reset_machine()
+        self.battle.reset()
+        self.workshop_col = 1
+        self.workshop_slot_idx = 0
+        self.refresh_workshop_offers()
+        self.status_banner = "拉动拉杆招募并吞噬喂养英雄！差一格三连可用 ↑↓ 手动拨轴！"
 
-    def get_ante_target(self) -> int:
-        return get_ante_info(self.ante)["target"]
+    def refresh_workshop_offers(self) -> None:
+        pool = ["blade", "gunner", "hacker", "mech", "drone", "gold", "cannon", "seven", "wild"]
+        picks = self.rng.sample(pool, 4)
+        self.workshop_offers = [WorkshopOffer(sid, SYMBOL_DEFS[sid].price) for sid in picks]
 
-    def get_ante_name(self) -> str:
-        return get_ante_info(self.ante)["name"]
+    # ---------------- 驱动行为：拉杆 / 微调 / 锁轴 ----------------
 
-    def start_ante(self, ante: int) -> None:
-        self.ante = ante
-        self.score = 0
-        self.turns_left = 4 + (1 if self.has_relic("extra_lever") else 0)
-        self.draw_pile = list(self.deck)
-        self.rng.shuffle(self.draw_pile)
-        self.hand = []
-        self.selected_indices = []
-        self.begin_turn()
+    def can_spin(self) -> bool:
+        return self.gold >= self.slot.get_spin_cost(self.core_set)
 
-    def begin_turn(self) -> None:
-        self.phase = "slot_ready"
-        self.slot_chips = 0
-        self.slot_mult = 0.0
-        self.slot_xmult = 1.0
-        self.slot_events = []
-        self.slot_sevens_count = 0
-        self.pending_pot = 0
-        self.roulette_streak = 0
-        self.roulette_last_result = ""
-        self.last_breakdown = []
-        boss_penalty = 1 if (self.ante == 4 and self.turns_left == (4 + (1 if self.has_relic("extra_lever") else 0))) else 0
-        self.discards_left = max(1, 2 + (1 if self.has_relic("golden_hand") else 0) - boss_penalty)
-        self.selected_indices = []
-        self.status_banner = "阶段 1：点击【拉动拉杆】或按 SPACE 触发老虎机联动！"
+    def execute_spin(self) -> tuple[bool, SpinResolution | None, list[dict], list[BattleEvent]]:
+        """消耗金币拉动物理滚轴，并将结果驱动到战场（空降、吞噬、轨道炮、狂暴）！"""
+        cost = self.slot.get_spin_cost(self.core_set)
+        if self.gold < cost:
+            self.status_banner = f"金币不足！本次拉杆需要 ${cost}"
+            return False, None, [], []
 
-    # ---------------- 阶段 A：赛博老虎机 ----------------
+        self.gold -= cost
+        res = self.slot.spin(self.core_set)
+        recruit_logs, battle_events = self._apply_slot_resolution(res)
+        return True, res, recruit_logs, battle_events
 
-    def spin_slot(self) -> list[SlotEvent]:
-        """抽取 3x5 老虎机符号并结算全部联动，返回逐格特效事件列表。"""
-        pool = list(self.symbol_pool) if self.symbol_pool else ["cherry"]
-        self.grid = [
-            [self.rng.choice(pool) for _ in range(self.GRID_COLS)]
-            for _ in range(self.GRID_ROWS)
-        ]
+    def execute_nudge(self, col: int, direction: int) -> tuple[bool, SpinResolution | None, list[dict], list[BattleEvent]]:
+        """手拨指定滚轴向上(-1)或向下(+1)一格，强行凑出多线大爆发！"""
+        res = self.slot.nudge(col, direction, self.core_set)
+        if res is None:
+            self.status_banner = "微调充能已耗尽！过波自动补充，或前往改装工坊充能。"
+            return False, None, [], []
+        recruit_logs, battle_events = self._apply_slot_resolution(res)
+        if res.paylines:
+            self.status_banner = f"神级手拨！成功凑出 {len(res.paylines)} 条连线爆发！"
+        else:
+            self.status_banner = f"已手拨第 {col + 1} 轴，剩余微调：{self.slot.nudge_charges}"
+        return True, res, recruit_logs, battle_events
 
-        events: list[SlotEvent] = []
-        total_chips = 0
-        total_mult = 0.0
-        xmult = 1.0
-        sevens = 0
-        unique_syms = set()
-        for r in range(self.GRID_ROWS):
-            for c in range(self.GRID_COLS):
-                unique_syms.add(self.grid[r][c])
-                if self.grid[r][c] == "seven":
-                    sevens += 1
+    def _apply_slot_resolution(self, res: SpinResolution) -> tuple[list[dict], list[BattleEvent]]:
+        self.gold += res.gold_gain
+        if res.shield_heal > 0:
+            self.battle.base_hp = min(self.battle.base_max_hp, self.battle.base_hp + res.shield_heal)
+        if res.frenzy_seconds > 0:
+            self.battle.frenzy_timer = max(self.battle.frenzy_timer, res.frenzy_seconds)
 
-        self.slot_sevens_count = sevens
-        destroyed_viruses: set[tuple[int, int]] = set()
-        row_battery_bonus = [0, 0, 0]
-        for r in range(self.GRID_ROWS):
-            bats = sum(1 for c in range(self.GRID_COLS) if self.grid[r][c] == "battery")
-            if bats > 0:
-                mult_factor = 2 if self.has_relic("magnet_resonance") else 1
-                row_battery_bonus[r] = bats * 12 * mult_factor
+        recruit_logs: list[dict] = []
+        for hero_id, weight in res.hero_spawns:
+            log = self.battle.recruit_or_absorb(hero_id, weight, self.core_set)
+            recruit_logs.append(log)
 
-        for r in range(self.GRID_ROWS):
-            row_chips_count = sum(1 for c in range(self.GRID_COLS) if self.grid[r][c] == "chip")
-            for c in range(self.GRID_COLS):
-                sym_id = self.grid[r][c]
-                sdef = SYMBOL_DEFS[sym_id]
-                cell_chips = sdef.base_chips
-                cell_mult = 0.0
-                label = f"+{cell_chips}"
-                col = sdef.color
+        battle_events: list[BattleEvent] = []
+        for _ in range(res.cannon_shots):
+            battle_events.extend(self.battle.fire_support_cannon(orbital=False, cores=self.core_set))
+        for _ in range(res.orbital_strikes):
+            battle_events.extend(self.battle.fire_support_cannon(orbital=True, cores=self.core_set))
 
-                if sym_id == "cherry":
-                    adj = self._count_adjacent(r, c, "cherry")
-                    if adj > 0:
-                        cell_chips += adj * 8
-                        label = f"+{cell_chips} 连樱"
-                elif sym_id == "chip":
-                    if row_chips_count > 1:
-                        cell_chips += (row_chips_count - 1) * 10
-                        label = f"+{cell_chips} 阵列"
-                elif sym_id == "diamond":
-                    cell_chips += self.diamond_bonus
-                    self.diamond_bonus += 3
-                    label = f"+{cell_chips} 成长"
-                elif sym_id == "magnet":
-                    absorbed = 0
-                    for nr, nc in self._neighbors4(r, c):
-                        absorbed += SYMBOL_DEFS[self.grid[nr][nc]].base_chips
-                    factor = 3.0 if self.has_relic("magnet_resonance") else 1.5
-                    cell_chips += int(absorbed * factor)
-                    label = f"+{cell_chips} 磁吸"
-                elif sym_id == "battery":
-                    label = f"+{cell_chips} 充能"
-                elif sym_id == "cat":
-                    bonus = (self.cash // 20) * 10
-                    cell_chips += bonus
-                    label = f"+{cell_chips} 招财"
-                elif sym_id == "bomb":
-                    cleared = 0
-                    for nr, nc in self._neighbors4(r, c):
-                        if self.grid[nr][nc] == "virus" and (nr, nc) not in destroyed_viruses:
-                            destroyed_viruses.add((nr, nc))
-                            cleared += 1
-                    if cleared > 0:
-                        self.permanent_mult += cleared * 0.5
-                        cell_mult += cleared * 1.0
-                        # 同时从符号池移除 1 个病毒，实现卡池精炼
-                        for _ in range(cleared):
-                            if "virus" in self.symbol_pool:
-                                self.symbol_pool.remove("virus")
-                        label = f"爆破x{cleared} +倍率!"
-                elif sym_id == "crown":
-                    cell_mult += 1.2
-                    self.cash += 4
-                    label = f"+{cell_chips} +$4"
-                elif sym_id == "virus":
-                    if self.has_relic("virus_hacker"):
-                        cell_chips = 38
-                        cell_mult += 1.2
-                        label = "+38 黑客!"
-                        col = NEON_LIME
-                elif sym_id == "dice":
-                    roll = self.rng.randint(1, 6)
-                    cell_mult += roll * 0.5
-                    label = f"骰{roll} +{roll * 0.5:.1f}x"
-                elif sym_id == "void":
-                    bonus = len(unique_syms) * 8
-                    cell_chips += bonus
-                    label = f"+{cell_chips} 奇点"
+        # 若有主力英雄达到 Lv.3 进化阈值，弹出二选一分支进化弹窗
+        if self.battle.pending_evolution_slots and self.modal is None:
+            self.modal = "evolve"
 
-                # 行电池充能加成
-                if row_battery_bonus[r] > 0 and sym_id != "virus":
-                    cell_chips += row_battery_bonus[r]
+        if res.is_jackpot:
+            self.status_banner = "777 JACKPOT!! 轨道巨炮 + $100 + 3 次微调 + 全队狂暴！"
+        elif res.paylines:
+            names = " / ".join(p.line_name for p in res.paylines[:3])
+            self.status_banner = f"连线爆发 [{names}]！+{res.gold_gain} 金币，援军与吞噬能量飙升！"
+        else:
+            self.status_banner = f"拉杆结算：+${res.gold_gain}，触发 {len(recruit_logs)} 次部署/吞噬！"
 
-                total_chips += cell_chips
-                total_mult += cell_mult
-                events.append(SlotEvent(r, c, label, col, chips=cell_chips, mult=cell_mult))
+        return recruit_logs, battle_events
 
-        # 777 JACKPOT 检查
-        if sevens >= 3:
-            total_chips += 220
-            total_mult += 2.5
-            events.append(
-                SlotEvent(1, 2, "777 JACKPOT! +220 / +2.5x", NEON_GOLD, chips=220, mult=2.5, is_jackpot=True)
-            )
+    # ---------------- 波次流转与主板核心三选一 ----------------
 
-        if self.has_relic("seven_fever") and sevens > 0:
-            xmult *= (1.4 ** sevens)
-
-        if self.has_relic("slot_overdrive"):
-            total_chips *= 2
-
-        self.slot_chips = total_chips
-        self.slot_mult = round(total_mult, 2)
-        self.slot_xmult = round(xmult, 2)
-        self.slot_events = events
-
-        # 抽好扑克手牌，准备进入阶段 B
-        self._refill_hand()
-        self.phase = "poker"
-        self.status_banner = "阶段 2：选 1~5 张扑克牌打出牌型，乘算老虎机底分！"
-        return events
-
-    def _neighbors4(self, r: int, c: int) -> list[tuple[int, int]]:
-        out = []
-        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            nr, nc = r + dr, c + dc
-            if 0 <= nr < self.GRID_ROWS and 0 <= nc < self.GRID_COLS:
-                out.append((nr, nc))
-        return out
-
-    def _count_adjacent(self, r: int, c: int, target_id: str) -> int:
-        return sum(1 for nr, nc in self._neighbors4(r, c) if self.grid[nr][nc] == target_id)
-
-    # ---------------- 阶段 B：霓虹扑克 ----------------
-
-    def _draw_one_card(self) -> PokerCard:
-        if not self.draw_pile:
-            self.draw_pile = list(self.deck)
-            self.rng.shuffle(self.draw_pile)
-        return self.draw_pile.pop()
-
-    def _refill_hand(self) -> None:
-        while len(self.hand) < self.HAND_SIZE:
-            self.hand.append(self._draw_one_card())
-        self.sort_hand_by_rank()
-
-    def sort_hand_by_rank(self) -> None:
-        selected_uids = {self.hand[i].uid for i in self.selected_indices if 0 <= i < len(self.hand)}
-        self.hand.sort(key=lambda c: (-c.rank, c.suit))
-        self.selected_indices = [i for i, c in enumerate(self.hand) if c.uid in selected_uids]
-
-    def sort_hand_by_suit(self) -> None:
-        selected_uids = {self.hand[i].uid for i in self.selected_indices if 0 <= i < len(self.hand)}
-        order = {"S": 0, "H": 1, "D": 2, "C": 3}
-        self.hand.sort(key=lambda c: (order[c.suit], -c.rank))
-        self.selected_indices = [i for i, c in enumerate(self.hand) if c.uid in selected_uids]
-
-    def toggle_select_card(self, idx: int) -> bool:
-        if self.phase != "poker" or not (0 <= idx < len(self.hand)):
+    def start_current_wave(self) -> bool:
+        if self.battle.wave_active:
             return False
-        if idx in self.selected_indices:
-            self.selected_indices.remove(idx)
-            return True
-        if len(self.selected_indices) < 5:
-            self.selected_indices.append(idx)
-            return True
-        return False
-
-    def get_hand_type_stats(self, hand_key: str) -> tuple[str, int, float]:
-        info = HAND_TYPES[hand_key]
-        lvl = self.hand_levels.get(hand_key, 1)
-        chips = info["chips"] + (lvl - 1) * info["up_chips"]
-        mult = round(info["mult"] + (lvl - 1) * info["up_mult"], 2)
-        return info["name"], chips, mult
-
-    def preview_selected_hand(self) -> tuple[str, int, float, int]:
-        """实时预览当前选中手牌的牌型名、牌型筹码、牌型倍率、预估总分。"""
-        if not self.selected_indices:
-            return "未选牌", 0, 0.0, 0
-        cards = [self.hand[i] for i in self.selected_indices if 0 <= i < len(self.hand)]
-        hkey, scoring = evaluate_poker_hand(cards)
-        hname, hchips, hmult = self.get_hand_type_stats(hkey)
-
-        est_chips = self.slot_chips + hchips
-        est_mult = 1.0 + self.permanent_mult + self.slot_mult + hmult
-        est_xmult = self.slot_xmult
-
-        for c in scoring:
-            est_chips += c.chip_value
-            if c.edition == "gold":
-                est_chips += 35
-                if self.has_relic("golden_hand"):
-                    est_xmult *= 1.25
-            elif c.edition == "overload":
-                est_xmult *= 1.5
-                if self.has_relic("holo_prism"):
-                    est_mult += 3.0
-            elif c.edition == "holo":
-                est_chips += c.chip_value
-                est_mult += 2.0
-                if self.has_relic("holo_prism"):
-                    est_mult += 3.0
-
-        if self.has_relic("overclock_gpu"):
-            est_xmult *= 1.45
-        if self.has_relic("flush_mania") and hkey in ("flush", "straight_flush", "royal_flush"):
-            est_xmult *= 2.4
-        if self.has_relic("greed_algo"):
-            est_mult += (self.cash // 25) * 2.0
-        if self.has_relic("straight_engine") and hkey in ("straight", "full_house", "straight_flush", "royal_flush"):
-            est_chips += 180
-            est_mult += 4.0
-        if self.has_relic("pair_amplifier") and hkey in ("pair", "two_pair", "three_kind", "four_kind"):
-            est_mult += 3.5
-
-        return hname, hchips, hmult, int(round(est_chips * est_mult * est_xmult))
-
-    def discard_selected(self) -> bool:
-        if self.phase != "poker" or self.discards_left <= 0 or not self.selected_indices:
-            return False
-        self.discards_left -= 1
-        for idx in sorted(self.selected_indices, reverse=True):
-            self.hand.pop(idx)
-        self.selected_indices = []
-        self._refill_hand()
-        self.status_banner = f"已换牌！剩余弃牌次数：{self.discards_left}"
+        self.battle.start_wave(self.wave)
+        info = get_wave_info(self.wave)
+        self.status_banner = f"第 {self.wave} 波【{info['name']}】来袭！战中可随时继续拉杆支援！"
         return True
 
-    def play_selected_hand(self) -> dict:
-        """结算选中的扑克手牌，合并老虎机底分和所有遗物倍率，生成待入账彩池。"""
-        if self.phase != "poker" or not self.selected_indices:
-            return {"ok": False}
+    def on_wave_cleared(self) -> None:
+        info = get_wave_info(self.wave)
+        reward = info["reward"]
+        self.gold += reward
+        self.slot.spins_this_wave = 0
+        self.slot.nudge_charges = min(9, self.slot.nudge_charges + 2 + (2 if "nudge_capacitor" in self.core_set else 0))
+        self.refresh_workshop_offers()
+        self.workshop_reroll_cost = 8
 
-        cards = [self.hand[i] for i in self.selected_indices]
-        hkey, scoring = evaluate_poker_hand(cards)
-        hname, hchips, hmult = self.get_hand_type_stats(hkey)
-        self.last_hand_name = hname
-
-        total_chips = self.slot_chips + hchips
-        total_mult = 1.0 + self.permanent_mult + self.slot_mult + hmult
-        total_xmult = self.slot_xmult
-        cash_gain = 0
-
-        breakdown: list[BreakdownItem] = [
-            BreakdownItem("老虎机底分", f"+{self.slot_chips} 筹码", NEON_CYAN),
-            BreakdownItem(f"牌型 {hname}", f"+{hchips} / +{hmult:.1f}x", NEON_PINK),
-        ]
-        if self.slot_mult > 0 or self.permanent_mult > 0:
-            breakdown.append(
-                BreakdownItem("联动与永久倍率", f"+{self.slot_mult + self.permanent_mult:.1f}x", NEON_GOLD)
-            )
-
-        card_chips = 0
-        for c in scoring:
-            card_chips += c.chip_value
-            if c.edition == "gold":
-                card_chips += 35
-                cash_gain += 8
-                if self.has_relic("golden_hand"):
-                    total_xmult *= 1.25
-            elif c.edition == "overload":
-                total_xmult *= 1.5
-                if self.has_relic("holo_prism"):
-                    total_mult += 3.0
-            elif c.edition == "holo":
-                card_chips += c.chip_value
-                total_mult += 2.0
-                if self.has_relic("holo_prism"):
-                    total_mult += 3.0
-
-        total_chips += card_chips
-        breakdown.append(BreakdownItem("计分牌点数", f"+{card_chips} 筹码", NEON_BLUE))
-
-        # 遗物结算
-        if self.has_relic("greed_algo"):
-            bonus = (self.cash // 25) * 2.0
-            if bonus > 0:
-                total_mult += bonus
-                breakdown.append(BreakdownItem("贪婪算法", f"+{bonus:.1f}x", NEON_GOLD))
-        if self.has_relic("straight_engine") and hkey in ("straight", "full_house", "straight_flush", "royal_flush"):
-            total_chips += 180
-            total_mult += 4.0
-            breakdown.append(BreakdownItem("顺子引擎", "+180 / +4.0x", NEON_CYAN))
-        if self.has_relic("pair_amplifier") and hkey in ("pair", "two_pair", "three_kind", "four_kind"):
-            total_mult += 3.5
-            breakdown.append(BreakdownItem("对子增幅器", "+3.5x", NEON_PINK))
-        if self.has_relic("flush_mania") and hkey in ("flush", "straight_flush", "royal_flush"):
-            total_xmult *= 2.4
-            breakdown.append(BreakdownItem("同花狂热", "x2.40!", NEON_PINK))
-        if self.has_relic("overclock_gpu"):
-            total_xmult *= 1.45
-            breakdown.append(BreakdownItem("超频显卡", "x1.45!", NEON_CYAN))
-
-        crit_triggered = False
-        if self.has_relic("crit_chip") and self.rng.random() < 0.30:
-            total_xmult *= 2.8
-            crit_triggered = True
-            breakdown.append(BreakdownItem("神经暴击!", "x2.80!!", NEON_RED))
-
-        final_pot = max(1, int(round(total_chips * total_mult * total_xmult)))
-        self.pending_pot = final_pot
-        self.cash += cash_gain
-        self.last_breakdown = breakdown
-
-        # 移除打出的牌并补充手牌
-        for idx in sorted(self.selected_indices, reverse=True):
-            self.hand.pop(idx)
-        self.selected_indices = []
-        self._refill_hand()
-
-        # 进入阶段 C：霓虹轮盘翻倍抉择
-        self.phase = "roulette_choice"
-        self.status_banner = f"牌型【{hname}】产出 {final_pot:,} 筹码！选择直接入账，或压上霓虹轮盘豪赌！"
-        return {
-            "ok": True,
-            "hand_name": hname,
-            "pot": final_pot,
-            "cash_gain": cash_gain,
-            "crit": crit_triggered,
-            "chips": total_chips,
-            "mult": round(total_mult * total_xmult, 2),
-        }
-
-    # ---------------- 阶段 C：高危霓虹轮盘 ----------------
-
-    def roll_roulette_outcome(self) -> dict:
-        """抽取本次轮盘落点并计算结果（由 UI 播放转盘动画后调用 apply_roulette_outcome）。"""
-        idx = self.rng.randrange(len(ROULETTE_SECTORS))
-        self.roulette_target_idx = idx
-        sector = ROULETTE_SECTORS[idx]
-        return {"index": idx, "sector": sector}
-
-    def apply_roulette_outcome(self, idx: int) -> dict:
-        """根据轮盘扇区结算彩池变化。"""
-        sector = ROULETTE_SECTORS[idx]
-        sid = sector["id"]
-        mult = sector["mult"]
-        cash = sector["cash"]
-        title = sector["title"]
-        busted = False
-
-        if sid == "bust":
-            if self.has_relic("dealer_buster"):
-                mult = 2.5
-                title = "庄家克星反杀 x2.5!"
-            else:
-                busted = True
-                self.pending_pot = 0
-                self.roulette_last_result = "爆仓归零！彩池清空..."
-
-        if not busted:
-            self.pending_pot = max(1, int(round(self.pending_pot * mult)))
-            if cash > 0:
-                self.cash += cash
-            self.roulette_streak += 1
-            if self.has_relic("gambler_soul"):
-                self.permanent_mult = round(self.permanent_mult + 1.2, 2)
-            self.roulette_last_result = f"{title}！彩池飙升至 {self.pending_pot:,}"
-
-        return {
-            "busted": busted,
-            "title": title,
-            "mult": mult,
-            "cash": cash,
-            "pot": self.pending_pot,
-        }
-
-    def bank_pending_pot(self) -> dict:
-        """将彩池筹码正式计入总分，并判定过关、胜利或失败。"""
-        gained = self.pending_pot
-        self.score += gained
-        self.total_earned += gained
-        if gained > self.best_single_turn:
-            self.best_single_turn = gained
-        self.pending_pot = 0
-        self.turns_left -= 1
-
-        target = self.get_ante_target()
-        if self.score >= target:
-            return self._handle_ante_cleared()
-
-        if self.turns_left <= 0:
-            self.screen = "gameover"
-            self.status_banner = "回合耗尽，未达盲注目标。按下重新开始再来一局！"
-            return {"status": "gameover", "gained": gained}
-
-        self.begin_turn()
-        return {"status": "next_turn", "gained": gained}
-
-    def _handle_ante_cleared(self) -> dict:
-        info = get_ante_info(self.ante)
-        base_reward = info["reward"]
-        turn_bonus = self.turns_left * 8
-        interest = 0
-        if self.has_relic("neon_interest"):
-            interest = min(60, int(self.cash * 0.30))
-        total_cash = base_reward + turn_bonus + interest
-        self.cash += total_cash
-        self.last_clear_cash = total_cash
-
-        if self.ante == 8 and not self.endless_mode:
+        if self.wave == 10 and not self.endless:
             self.screen = "victory"
-            self.status_banner = "恭喜击穿终极庄家 AI！可继续挑战无尽超频模式！"
-            return {"status": "victory", "cash": total_cash}
+            self.modal = None
+            self.status_banner = "恭喜击穿赛博庄家主机 AI！可继续挑战无尽超频模式！"
+            return
 
-        self.open_shop()
-        return {"status": "shop", "cash": total_cash}
-
-    # ---------------- 黑市商店系统 ----------------
-
-    def open_shop(self) -> None:
-        self.screen = "shop"
-        self.reroll_cost = 10
-        self.generate_shop_offers()
-        self.status_banner = f"第 {self.ante} 关通关！获得 +${self.last_clear_cash}，欢迎来到黑市义体商店"
-
-    def generate_shop_offers(self) -> None:
-        offers: list[ShopOffer] = []
-
-        # 3 个未拥有的遗物芯片
-        available_relics = [r for r in RELIC_DEFS.values() if r.id not in self.relics]
-        self.rng.shuffle(available_relics)
-        for r in available_relics[:3]:
-            offers.append(
-                ShopOffer(
-                    kind="relic",
-                    item_id=r.id,
-                    title=r.name,
-                    desc=r.desc,
-                    price=r.price,
-                    color=r.color,
-                    extra={"tag": r.tag},
-                )
-            )
-
-        # 3 个老虎机符号
-        buyable_syms = [s for s in SYMBOL_DEFS.values() if s.id != "virus"]
-        for s in self.rng.sample(buyable_syms, 3):
-            offers.append(
-                ShopOffer(
-                    kind="symbol",
-                    item_id=s.id,
-                    title=f"符号:{s.name}",
-                    desc=s.desc,
-                    price=s.price,
-                    color=s.color,
-                )
-            )
-
-        # 1 个扑克牌面霓虹改造券
-        edition_choice = self.rng.choice([
-            ("overload", "过载红卡改造", "随机将牌组 2 张牌升级为过载红卡 (x1.5)", 26, NEON_RED),
-            ("gold", "霓虹金卡镀膜", "随机将牌组 2 张牌升级为霓虹金卡 (+35筹码/+$8)", 22, NEON_GOLD),
-            ("holo", "全息蓝卡投影", "随机将牌组 2 张牌升级为全息蓝卡 (重触发/+2x)", 24, NEON_BLUE),
-        ])
-        offers.append(
-            ShopOffer(
-                kind="card_upgrade",
-                item_id=edition_choice[0],
-                title=edition_choice[1],
-                desc=edition_choice[2],
-                price=edition_choice[3],
-                color=edition_choice[4],
-            )
-        )
-
-        # 1 个随机牌型升级芯片
-        hkey = self.rng.choice(["pair", "two_pair", "three_kind", "straight", "flush", "full_house"])
-        hinfo = HAND_TYPES[hkey]
-        offers.append(
-            ShopOffer(
-                kind="hand_upgrade",
-                item_id=hkey,
-                title=f"升级:{hinfo['name']}",
-                desc=f"{hinfo['name']}永久 +{hinfo['up_chips']} 筹码, +{hinfo['up_mult']:.1f}x 倍率",
-                price=20,
-                color=NEON_PINK,
-            )
-        )
-
-        # 1 个销毁垃圾符号服务
-        if "virus" in self.symbol_pool:
-            offers.append(
-                ShopOffer(
-                    kind="purge_virus",
-                    item_id="virus",
-                    title="杀毒清理协议",
-                    desc="从老虎机符号池永久移除 1 个故障病毒",
-                    price=12,
-                    color=NEON_LIME,
-                )
-            )
+        self.wave += 1
+        # 弹出主板核心三选一（若核心槽未满）
+        available = [cid for cid in CORE_DEFS if cid not in self.cores]
+        if available and len(self.cores) < self.MAX_CORES:
+            self.core_choices = self.rng.sample(available, min(3, len(available)))
+            self.modal = "core_pick"
+            self.status_banner = f"击破第 {self.wave - 1} 波！获得 +${reward}，免费挑选 1 块主板核心芯片！"
         else:
-            offers.append(
-                ShopOffer(
-                    kind="perm_mult",
-                    item_id="boost",
-                    title="神经增幅针",
-                    desc="永久增加 +1.5 全局基础倍率",
-                    price=28,
-                    color=NEON_PURPLE,
-                )
-            )
+            self.status_banner = f"击破第 {self.wave - 1} 波！获得 +${reward}，可进入工坊继续改装机台！"
 
-        self.shop_offers = offers
+    def pick_core(self, index: int) -> tuple[bool, str]:
+        if not (0 <= index < len(self.core_choices)):
+            return False, "无效核心"
+        cid = self.core_choices[index]
+        self.cores.append(cid)
+        self.core_choices = []
+        self.modal = None
+        if cid == "nudge_capacitor":
+            self.slot.nudge_charges += 2
+        cdef = CORE_DEFS[cid]
+        self.status_banner = f"已装配主板核心【{cdef.name}】！可改装滚轴或开启第 {self.wave} 波！"
+        return True, cdef.name
 
-    def buy_offer(self, index: int) -> tuple[bool, str]:
-        if not (0 <= index < len(self.shop_offers)):
-            return False, "无效商品"
-        offer = self.shop_offers[index]
-        if offer.sold:
-            return False, "已售罄"
-        if self.cash < offer.price:
-            return False, "现金不足！"
-        if offer.kind == "relic" and len(self.relics) >= self.MAX_RELICS:
-            return False, f"遗物槽已满 (最多 {self.MAX_RELICS} 个)"
-
-        self.cash -= offer.price
-        offer.sold = True
-
-        if offer.kind == "relic":
-            self.relics.append(offer.item_id)
-            return True, f"已装备遗物【{offer.title}】！"
-        if offer.kind == "symbol":
-            self.symbol_pool.append(offer.item_id)
-            return True, f"已向老虎机加入【{SYMBOL_DEFS[offer.item_id].name}】！"
-        if offer.kind == "card_upgrade":
-            candidates = [c for c in self.deck if c.edition == "normal"] or list(self.deck)
-            chosen = self.rng.sample(candidates, min(2, len(candidates)))
-            for c in chosen:
-                c.edition = offer.item_id
-            return True, f"已改造 {len(chosen)} 张扑克牌为{chosen[0].edition_name}！"
-        if offer.kind == "hand_upgrade":
-            self.hand_levels[offer.item_id] = self.hand_levels.get(offer.item_id, 1) + 1
-            return True, f"牌型【{HAND_TYPES[offer.item_id]['name']}】升至 Lv.{self.hand_levels[offer.item_id]}！"
-        if offer.kind == "purge_virus":
-            if "virus" in self.symbol_pool:
-                self.symbol_pool.remove("virus")
-            return True, "成功清除 1 个故障病毒！"
-        if offer.kind == "perm_mult":
-            self.permanent_mult = round(self.permanent_mult + 1.5, 2)
-            return True, "全局基础倍率永久 +1.5！"
-
-        return True, "购买成功"
-
-    def reroll_shop(self) -> tuple[bool, str]:
-        if self.cash < self.reroll_cost:
-            return False, "现金不足，无法刷新！"
-        self.cash -= self.reroll_cost
-        self.reroll_cost += 4
-        self.generate_shop_offers()
-        return True, "黑市货架已刷新！"
-
-    def leave_shop_next_ante(self) -> None:
-        self.screen = "play"
-        self.start_ante(self.ante + 1)
+    def pick_evolution(self, branch_idx: int) -> tuple[bool, str]:
+        if not self.battle.pending_evolution_slots:
+            self.modal = None
+            return False, ""
+        slot_idx = self.battle.pending_evolution_slots[0]
+        hero = self.battle.apply_evolution(slot_idx, branch_idx)
+        if not self.battle.pending_evolution_slots:
+            self.modal = None
+        if hero:
+            self.status_banner = f"进化完成！【{hero.display_name}】战力暴涨！"
+            return True, hero.display_name
+        return False, ""
 
     def continue_endless(self) -> None:
-        self.endless_mode = True
-        self.open_shop()
+        self.endless = True
+        self.screen = "play"
+        self.wave = 11
+        self.status_banner = "进入无尽超频模式！看看你的改装神机能打到第几波！"
+
+    # ---------------- 滚轴改装工坊操作 ----------------
+
+    def workshop_buy_symbol(self, offer_idx: int) -> tuple[bool, str]:
+        if not (0 <= offer_idx < len(self.workshop_offers)):
+            return False, "无效商品"
+        offer = self.workshop_offers[offer_idx]
+        if offer.sold:
+            return False, "已售罄"
+        if self.gold < offer.price:
+            return False, "金币不足！"
+        ok, msg = self.slot.add_symbol_to_reel(self.workshop_col, offer.symbol_id)
+        if not ok:
+            return False, msg
+        self.gold -= offer.price
+        offer.sold = True
+        return True, msg
+
+    def workshop_remove_selected_slot(self) -> tuple[bool, str]:
+        cost = 12
+        if self.gold < cost:
+            return False, f"拆除槽位需要 ${cost}"
+        ok, msg = self.slot.remove_slot_from_reel(self.workshop_col, self.workshop_slot_idx)
+        if not ok:
+            return False, msg
+        self.gold -= cost
+        self.workshop_slot_idx = min(self.workshop_slot_idx, len(self.slot.reels[self.workshop_col]) - 1)
+        return True, msg
+
+    def workshop_apply_mod(self, mod_id: str) -> tuple[bool, str]:
+        mdef = MOD_DEFS[mod_id]
+        cost = mdef["price"]
+        if self.gold < cost:
+            return False, f"贴片需要 ${cost}"
+        ok, msg = self.slot.apply_mod_to_slot(self.workshop_col, self.workshop_slot_idx, mod_id)
+        if not ok:
+            return False, msg
+        self.gold -= cost
+        return True, msg
+
+    def workshop_buy_nudges(self) -> tuple[bool, str]:
+        cost = 16
+        if self.gold < cost:
+            return False, f"补充微调需要 ${cost}"
+        self.gold -= cost
+        self.slot.nudge_charges = min(9, self.slot.nudge_charges + 3)
+        return True, "微调电容已充能 +3 次！"
+
+    def workshop_reroll(self) -> tuple[bool, str]:
+        if self.gold < self.workshop_reroll_cost:
+            return False, "金币不足！"
+        self.gold -= self.workshop_reroll_cost
+        self.workshop_reroll_cost += 4
+        self.refresh_workshop_offers()
+        return True, "改装货架已刷新！"

@@ -1,4 +1,4 @@
-"""《霓虹赌局》纯程序化像素点阵精灵图标库与赛博 UI 绘制辅助。"""
+"""《霓虹赌局》纯程序化像素点阵精灵库：英雄职业、赛博敌人、Boss、老虎机符号与 UI 组件。"""
 
 from __future__ import annotations
 
@@ -19,52 +19,114 @@ from .constants import (
     render_pixel_text,
 )
 
-# 12x12 像素图标点阵模板（每个字符映射到调色板颜色）
+# 12x10 像素点阵图案库（英雄 / 符号 / 敌人 共用统一像素语言）
 PIXEL_PATTERNS: dict[str, tuple[list[str], dict[str, tuple[int, int, int]]]] = {
-    "cherry": (
+    # 五大主力赛博英雄 / 老虎机英雄符号
+    "blade": (
         [
-            "......GG....",
-            ".....G..G...",
-            "....G....G..",
-            "...G.....G..",
-            "..RRR...RRR.",
-            ".RRWRR.RRWRR",
-            ".RRRRR.RRRRR",
-            ".RRRRR.RRRRR",
-            "..RRR...RRR.",
+            "........CC..",
+            ".......CC...",
+            "...PP.CC....",
+            "..PWWCC.....",
+            "..PPPPC.....",
+            ".PPPPPPP....",
+            "..PP..PP....",
+            "..PP..PP....",
+            ".CC....CC...",
             "............",
         ],
-        {"G": NEON_LIME, "R": NEON_PINK, "W": TEXT_WHITE},
+        {"P": NEON_PINK, "C": NEON_CYAN, "W": TEXT_WHITE},
     ),
-    "chip": (
-        [
-            "..CCCCCCCC..",
-            ".C..CCCC..C.",
-            "C.CCCCCCCC.C",
-            "C.CCGGGGCC.C",
-            "C.CCGWWGCC.C",
-            "C.CCGWWGCC.C",
-            "C.CCGGGGCC.C",
-            "C.CCCCCCCC.C",
-            ".C..CCCC..C.",
-            "..CCCCCCCC..",
-        ],
-        {"C": NEON_CYAN, "G": (20, 45, 75), "W": NEON_GOLD},
-    ),
-    "diamond": (
+    "gunner": (
         [
             "....CCCC....",
             "...CWWWWC...",
-            "..CCWWWWCC..",
-            ".CCCBBBBCCC.",
-            "CCCCBBBBCCCC",
-            ".CCCBBBBCCC.",
-            "..CCBBBBCC..",
-            "...CCBBCC...",
-            "....CCCC....",
-            ".....CC.....",
+            "...CCCCCC...",
+            "..CCGGGGGGGG",
+            ".CCCGGGGGGYY",
+            "..CCCCCC....",
+            "..CC..CC....",
+            "..CC..CC....",
+            ".BB....BB...",
+            "............",
         ],
-        {"C": NEON_CYAN, "B": NEON_BLUE, "W": TEXT_WHITE},
+        {"C": NEON_CYAN, "B": NEON_BLUE, "W": TEXT_WHITE, "G": (130, 145, 175), "Y": NEON_GOLD},
+    ),
+    "hacker": (
+        [
+            "...LLLLLL...",
+            "..LKKKKKKL..",
+            "..LKLLLLKL..",
+            "..LKKKKKKL..",
+            "...PPPPPP...",
+            "..PPWWWWPP..",
+            ".PPP....PPP.",
+            "..PP....PP..",
+            "..LL....LL..",
+            "............",
+        ],
+        {"L": NEON_LIME, "P": NEON_PURPLE, "K": (16, 12, 32), "W": NEON_CYAN},
+    ),
+    "mech": (
+        [
+            "..OOOOOOOO..",
+            ".OOWWWWWWO..",
+            ".OOOOOOOOOO.",
+            "OOOGGGGGGOOO",
+            "OOOGGGGGGOOO",
+            ".OOOOOOOOOO.",
+            ".OOO....OOO.",
+            ".OOO....OOO.",
+            "RRRR....RRRR",
+            "............",
+        ],
+        {"O": NEON_ORANGE, "W": NEON_CYAN, "G": (70, 75, 110), "R": NEON_RED},
+    ),
+    "drone": (
+        [
+            ".CC......CC.",
+            "..CC....CC..",
+            "...BBBBBB...",
+            "..BWWWWWWB..",
+            ".BBWWPPWWBB.",
+            "..BBBBBBBB..",
+            "...BB..BB...",
+            "..GG....GG..",
+            "............",
+            "............",
+        ],
+        {"C": NEON_CYAN, "B": NEON_BLUE, "W": TEXT_WHITE, "P": NEON_PINK, "G": NEON_GOLD},
+    ),
+    # 功能型老虎机符号
+    "gold": (
+        [
+            "....GGGG....",
+            "..GGWWWWGG..",
+            ".GGWWGGWWGG.",
+            ".GGWGGGGWGG.",
+            ".GGWGGGGWGG.",
+            ".GGWWGGWWGG.",
+            "..GGWWWWGG..",
+            "....GGGG....",
+            "............",
+            "............",
+        ],
+        {"G": NEON_GOLD, "W": (255, 248, 200)},
+    ),
+    "cannon": (
+        [
+            ".....RR.....",
+            "....RRRR....",
+            "..RRWWWW....",
+            ".RRRRRRRRRR.",
+            "RRWWWWWWWWYY",
+            ".RRRRRRRRRR.",
+            "..RR....RR..",
+            ".OO......OO.",
+            "............",
+            "............",
+        ],
+        {"R": NEON_RED, "W": TEXT_WHITE, "Y": NEON_GOLD, "O": NEON_ORANGE},
     ),
     "seven": (
         [
@@ -76,154 +138,136 @@ PIXEL_PATTERNS: dict[str, tuple[list[str], dict[str, tuple[int, int, int]]]] = {
             ".....GGG....",
             "....GGG.....",
             "...GGG......",
-            "...GGG......",
             "..GGGG......",
+            "............",
         ],
         {"G": NEON_GOLD, "W": TEXT_WHITE},
     ),
-    "magnet": (
+    "wild": (
         [
-            ".RR......RR.",
-            ".RR......RR.",
-            ".WW......WW.",
-            ".PP......PP.",
-            ".PP......PP.",
-            ".PP......PP.",
-            ".PPP....PPP.",
-            "..PPPPPPPP..",
-            "...PPPPPP...",
-            "............",
-        ],
-        {"R": NEON_RED, "W": TEXT_WHITE, "P": NEON_PINK},
-    ),
-    "battery": (
-        [
-            "....GGGG....",
-            "..GGGGGGGG..",
-            "..G......G..",
-            "..G.LLLL.G..",
-            "..G.LWWL.G..",
-            "..G.LLLL.G..",
-            "..G.LLLL.G..",
-            "..G.LLLL.G..",
-            "..G......G..",
-            "..GGGGGGGG..",
-        ],
-        {"G": NEON_CYAN, "L": NEON_LIME, "W": TEXT_WHITE},
-    ),
-    "cat": (
-        [
-            ".GG......GG.",
-            ".GGG....GGG.",
-            ".GGGGGGGGGG.",
-            ".GGWWGGWWGG.",
-            ".GGKKGGKKGG.",
-            ".GGGGPPGGGG.",
-            "..GGGGGGGG..",
-            "..GGCCCCGG..",
+            "..CC....PP..",
+            ".CWWC..PWWP.",
+            ".CWWCPPPWWP.",
+            "..CWWWWWWP..",
             "...GGGGGG...",
+            "..PWWWWWWC..",
+            ".PWWPCCCWWC.",
+            ".PWWP..CWWC.",
+            "..PP....CC..",
             "............",
         ],
-        {"G": NEON_GOLD, "W": TEXT_WHITE, "K": (16, 14, 32), "P": NEON_PINK, "C": NEON_RED},
+        {"C": NEON_CYAN, "P": NEON_PINK, "G": NEON_GOLD, "W": TEXT_WHITE},
     ),
-    "bomb": (
-        [
-            ".......YY...",
-            "......O.....",
-            ".....WW.....",
-            "...RRRRRR...",
-            "..RRRRRRRR..",
-            ".RRRWWWRRRR.",
-            ".RRRRRRRRRR.",
-            ".RRRRRRRRRR.",
-            "..RRRRRRRR..",
-            "...RRRRRR...",
-        ],
-        {"Y": NEON_GOLD, "O": NEON_ORANGE, "W": TEXT_WHITE, "R": NEON_RED},
-    ),
-    "crown": (
+    "scrap": (
         [
             "............",
-            ".G...GG...G.",
+            "...DD..DD...",
+            "..DDDDDDDD..",
+            "..DDKDDKDD..",
+            "...DDDDDD...",
+            "..DD.DD.DD..",
+            "...DD..DD...",
+            "............",
+            "............",
+            "............",
+        ],
+        {"D": (110, 110, 138), "K": (30, 28, 48)},
+    ),
+    # 敌方赛博单位与 Boss
+    "enemy_hound": (
+        [
+            "............",
+            "....RRRR....",
+            "..RRRRRRYY..",
+            ".RRRRRRRRRR.",
+            ".RRKRRRRKRR.",
+            "..RRRRRRRR..",
+            "..RR....RR..",
+            ".RR......RR.",
+            "............",
+            "............",
+        ],
+        {"R": NEON_RED, "Y": NEON_GOLD, "K": (20, 12, 32)},
+    ),
+    "enemy_trooper": (
+        [
+            "...PPPPPP...",
+            "..PRRRRRRP..",
+            "..PPWWWWPP..",
+            ".PPPPPPPPPP.",
+            "GGPPPPPPPP..",
+            "..PPPPPPPP..",
+            "..PP....PP..",
+            ".PP......PP.",
+            "............",
+            "............",
+        ],
+        {"P": NEON_PURPLE, "R": NEON_RED, "W": NEON_GOLD, "G": (160, 165, 190)},
+    ),
+    "enemy_shield": (
+        [
+            ".CC.OOOOOO..",
+            ".CC.OOWWOO..",
+            "CCC.OOOOOO..",
+            "CCC.OORROO..",
+            "CCC.OOOOOO..",
+            "CCC.OOOOOO..",
+            ".CC.OO..OO..",
+            ".CC.OO..OO..",
+            "............",
+            "............",
+        ],
+        {"C": NEON_CYAN, "O": NEON_ORANGE, "W": TEXT_WHITE, "R": NEON_RED},
+    ),
+    "boss_beholder": (
+        [
+            "..PP....PP..",
+            ".PPPPPPPPPP.",
+            "PPPWWWWWWPPP",
+            "PPWWWRRWWWPP",
+            "PPWWRKKRWWPP",
+            "PPWWWRRWWWPP",
+            "PPPWWWWWWPPP",
+            ".PPPPPPPPPP.",
+            "..PP.PP.PP..",
+            ".PP..PP..PP.",
+        ],
+        {"P": NEON_PURPLE, "W": TEXT_WHITE, "R": NEON_RED, "K": (16, 8, 28)},
+    ),
+    "boss_dealer": (
+        [
             ".GG.GGGG.GG.",
             ".GGGGGGGGGG.",
-            ".GPGGCCGGPG.",
+            "RRGWWWWWWGRR",
+            "RRGWKKKKWGRR",
+            "RRGWKRRKWGRR",
+            "RRGWWWWWWGRR",
             ".GGGGGGGGGG.",
-            ".GWWWWWWWWG.",
-            ".GGGGGGGGGG.",
-            "............",
-            "............",
+            ".PPGGGGGGPP.",
+            "..PP....PP..",
+            ".RR......RR.",
         ],
-        {"G": NEON_GOLD, "P": NEON_PINK, "C": NEON_CYAN, "W": TEXT_WHITE},
-    ),
-    "virus": (
-        [
-            "..L......L..",
-            "...L.LL.L...",
-            "..LLLLLLLL..",
-            ".LLKLLLLKLL.",
-            "LLLLLLLLLLLL",
-            ".LLLLKKLLLL.",
-            "..LLLLLLLL..",
-            "...L.LL.L...",
-            "..L......L..",
-            "............",
-        ],
-        {"L": (140, 255, 70), "K": (20, 10, 35)},
-    ),
-    "dice": (
-        [
-            ".PPPPPPPPPP.",
-            "PWWWWWWWWWWP",
-            "PWPPWWWWPPWP",
-            "PWPPWWWWPPWP",
-            "PWWWWPPWWWWP",
-            "PWWWWPPWWWWP",
-            "PWPPWWWWPPWP",
-            "PWPPWWWWPPWP",
-            "PWWWWWWWWWWP",
-            ".PPPPPPPPPP.",
-        ],
-        {"P": NEON_PURPLE, "W": TEXT_WHITE},
-    ),
-    "void": (
-        [
-            "...PPPPPP...",
-            "..PCCCCCCP..",
-            ".PCKKKKKKCP.",
-            "PCKKWWWWKKCP",
-            "PCKKWKKWKKCP",
-            "PCKKWKKWKKCP",
-            "PCKKWWWWKKCP",
-            ".PCKKKKKKCP.",
-            "..PCCCCCCP..",
-            "...PPPPPP...",
-        ],
-        {"P": NEON_PURPLE, "C": NEON_CYAN, "K": (10, 6, 20), "W": NEON_PINK},
+        {"G": NEON_GOLD, "R": NEON_RED, "W": TEXT_WHITE, "K": (16, 10, 28), "P": NEON_PINK},
     ),
 }
 
-_SPRITE_CACHE: dict[tuple[str, int], pygame.Surface] = {}
+_SPRITE_CACHE: dict[tuple[str, int, bool], pygame.Surface] = {}
 
 
-def get_symbol_sprite(symbol_id: str, pixel_size: int = 2) -> pygame.Surface:
-    """将像素模板渲染为指定缩放倍数的 Surface 并缓存。"""
-    key = (symbol_id, pixel_size)
+def get_sprite(sprite_id: str, pixel_size: int = 2, flash_white: bool = False) -> pygame.Surface:
+    key = (sprite_id, pixel_size, flash_white)
     if key in _SPRITE_CACHE:
         return _SPRITE_CACHE[key]
 
-    pattern, palette = PIXEL_PATTERNS.get(symbol_id, PIXEL_PATTERNS["chip"])
+    pattern, palette = PIXEL_PATTERNS.get(sprite_id, PIXEL_PATTERNS["gold"])
     rows = len(pattern)
     cols = len(pattern[0])
     surf = pygame.Surface((cols * pixel_size, rows * pixel_size), pygame.SRCALPHA)
     for r, row in enumerate(pattern):
         for c, ch in enumerate(row):
             if ch in palette:
-                pygame.draw.rect(
-                    surf,
-                    palette[ch],
-                    (c * pixel_size, r * pixel_size, pixel_size, pixel_size),
-                )
+                col = TEXT_WHITE if flash_white else palette[ch]
+                pygame.draw.rect(surf, col, (c * pixel_size, r * pixel_size, pixel_size, pixel_size))
     _SPRITE_CACHE[key] = surf
     return surf
 
@@ -235,13 +279,11 @@ def draw_neon_panel(
     bg_color: tuple[int, int, int] = BG_PANEL,
     glow: bool = False,
 ) -> None:
-    """绘制赛博像素切角面板。"""
     pygame.draw.rect(surface, bg_color, rect)
     if glow:
-        glow_col = (border_color[0] // 3, border_color[1] // 3, border_color[2] // 3)
-        pygame.draw.rect(surface, glow_col, rect.inflate(2, 2), 1)
+        gcol = (border_color[0] // 3, border_color[1] // 3, border_color[2] // 3)
+        pygame.draw.rect(surface, gcol, rect.inflate(2, 2), 1)
     pygame.draw.rect(surface, border_color, rect, 1)
-    # 四个角落像素高亮钉
     for cx, cy in (
         (rect.left, rect.top),
         (rect.right - 2, rect.top),
@@ -258,14 +300,18 @@ def draw_pixel_button(
     accent: tuple[int, int, int] = NEON_CYAN,
     hovered: bool = False,
     disabled: bool = False,
-    font_size: int = 12,
+    active: bool = False,
+    font_size: int = 11,
     sub_label: str = "",
 ) -> None:
-    """绘制带像素高光与悬停荧光反馈的赛博街机按钮。"""
     if disabled:
-        bg = (22, 20, 38)
-        border = (62, 58, 86)
-        txt_col = (100, 98, 130)
+        bg = (20, 18, 36)
+        border = (56, 54, 82)
+        txt_col = (94, 92, 126)
+    elif active:
+        bg = (min(255, accent[0] // 2), min(255, accent[1] // 2), min(255, accent[2] // 2))
+        border = TEXT_WHITE
+        txt_col = TEXT_WHITE
     else:
         bg = (min(255, accent[0] // 3), min(255, accent[1] // 3), min(255, accent[2] // 3)) if hovered else (24, 20, 48)
         border = TEXT_WHITE if hovered else accent
@@ -279,25 +325,6 @@ def draw_pixel_button(
 
     if sub_label:
         render_pixel_text(surface, label, (rect.centerx, rect.centery - 5), color=txt_col, size=font_size, bold=True, align="center")
-        render_pixel_text(surface, sub_label, (rect.centerx, rect.centery + 7), color=TEXT_WHITE if not disabled else txt_col, size=10, align="center")
+        render_pixel_text(surface, sub_label, (rect.centerx, rect.centery + 6), color=TEXT_WHITE if not disabled else txt_col, size=9, align="center")
     else:
         render_pixel_text(surface, label, rect.center, color=txt_col, size=font_size, bold=True, align="center")
-
-
-def draw_suit_icon(surface: pygame.Surface, suit: str, cx: int, cy: int, color: tuple[int, int, int]) -> None:
-    """在指定中心绘制 7x7 像素扑克花色。"""
-    if suit == "S":  # 黑桃
-        pts = [(cx, cy - 3), (cx + 3, cy), (cx + 2, cy + 2), (cx - 2, cy + 2), (cx - 3, cy)]
-        pygame.draw.polygon(surface, color, pts)
-        pygame.draw.rect(surface, color, (cx - 1, cy + 2, 3, 2))
-    elif suit == "H":  # 红桃
-        pygame.draw.rect(surface, color, (cx - 3, cy - 2, 3, 3))
-        pygame.draw.rect(surface, color, (cx + 1, cy - 2, 3, 3))
-        pygame.draw.polygon(surface, color, [(cx - 3, cy), (cx + 3, cy), (cx, cy + 3)])
-    elif suit == "D":  # 方片
-        pygame.draw.polygon(surface, color, [(cx, cy - 3), (cx + 3, cy), (cx, cy + 3), (cx - 3, cy)])
-    else:  # 梅花 C
-        pygame.draw.rect(surface, color, (cx - 1, cy - 3, 3, 3))
-        pygame.draw.rect(surface, color, (cx - 3, cy - 1, 3, 3))
-        pygame.draw.rect(surface, color, (cx + 1, cy - 1, 3, 3))
-        pygame.draw.rect(surface, color, (cx - 1, cy + 1, 3, 3))
